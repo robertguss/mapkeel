@@ -1,4 +1,5 @@
 mod anomalies;
+mod diff;
 mod discover;
 mod error;
 mod introspect;
@@ -8,12 +9,18 @@ mod render;
 mod skill;
 
 use crate::anomalies::detect_anomalies;
+use crate::diff::{DiffOptions, diff_maps};
 use crate::discover::{DiscoverOptions, discover_implicit_edges};
 use crate::error::{MapkeelError, Result};
 use crate::introspect::{DbConn, IntrospectOptions};
 use crate::model::{AnomalySeverity, DatabaseMap, SchemaSummary};
-use crate::output::{OutputFormat, ResolvedFormat, print_edges, print_error, print_map};
-use crate::render::{render_html, render_markdown, render_mermaid, write_contracts};
+use crate::output::{
+    OutputFormat, ResolvedFormat, print_diff, print_edges, print_error, print_map,
+};
+use crate::render::{
+    render_diff_html, render_diff_markdown, render_html, render_markdown, render_mermaid,
+    write_contracts,
+};
 use clap::{Parser, Subcommand};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -77,9 +84,47 @@ enum Commands {
         /// Write a GitHub-flavored Markdown data dictionary (with embedded Mermaid ER diagram).
         #[arg(long)]
         md: Option<PathBuf>,
+        /// Write a JSON catalog snapshot (usable as baseline/candidate for `mapkeel diff`).
+        #[arg(long)]
+        snapshot: Option<PathBuf>,
         /// Exit with code 1 if any HIGH-severity schema anomaly is found.
         #[arg(long)]
         fail_on_high: bool,
+    },
+
+    /// Compare two schema snapshots (JSON) or live databases for breaking drift, column/index/FK changes, and new anomalies.
+    Diff {
+        /// Baseline snapshot JSON file OR database URL (`postgres://...`, `sqlite:///...`).
+        baseline: String,
+        /// Candidate snapshot JSON file OR database URL (`postgres://...`, `sqlite:///...`).
+        candidate: String,
+        /// Comma-separated list of schemas to include when introspecting live DBs.
+        #[arg(long)]
+        schema: Option<String>,
+        /// Comma-separated list of schemas to exclude when introspecting live DBs.
+        #[arg(long)]
+        exclude_schema: Option<String>,
+        /// Include views when introspecting live DBs.
+        #[arg(long)]
+        views: bool,
+        /// Statement timeout in seconds for read-only PostgreSQL queries (default 30).
+        #[arg(long, default_value_t = 30)]
+        timeout_secs: u64,
+        /// Exit 1 if any breaking schema change is detected (dropped table/col, breaking type/nullability/PK change).
+        #[arg(long)]
+        fail_on_breaking: bool,
+        /// Exit 1 if ANY schema change is detected (strict parity check).
+        #[arg(long)]
+        fail_on_any: bool,
+        /// Exit 1 if any new HIGH/MEDIUM schema anomaly appeared since baseline.
+        #[arg(long)]
+        fail_on_new_anomalies: bool,
+        /// Write a self-contained offline HTML schema drift report.
+        #[arg(long)]
+        html: Option<PathBuf>,
+        /// Write a PR-ready Markdown schema diff summary.
+        #[arg(long)]
+        md: Option<PathBuf>,
     },
 
     /// Discover implicit & cross-schema join edges by sampling key overlaps (strictly read-only).
@@ -174,6 +219,7 @@ fn run(cmd: Commands, fmt: ResolvedFormat) -> Result<ExitCode> {
             html: html_out,
             mermaid: mmd_out,
             md: md_out,
+            snapshot: snap_out,
             fail_on_high,
         } => {
             let mut conn = DbConn::open(&db, timeout_secs)?;
@@ -224,6 +270,12 @@ fn run(cmd: Commands, fmt: ResolvedFormat) -> Result<ExitCode> {
                     .map_err(|e| MapkeelError::io(e, &p.display().to_string()))?;
                 eprintln!("Wrote Markdown data dictionary to {}", p.display());
             }
+            if let Some(p) = snap_out {
+                let content = serde_json::to_string_pretty(&db_map).unwrap_or_default();
+                std::fs::write(&p, content)
+                    .map_err(|e| MapkeelError::io(e, &p.display().to_string()))?;
+                eprintln!("Wrote JSON schema snapshot to {}", p.display());
+            }
 
             print_map(&db_map, fmt);
 
@@ -231,6 +283,56 @@ fn run(cmd: Commands, fmt: ResolvedFormat) -> Result<ExitCode> {
                 return Ok(ExitCode::from(1));
             }
             Ok(ExitCode::SUCCESS)
+        }
+
+        Commands::Diff {
+            baseline,
+            candidate,
+            schema,
+            exclude_schema,
+            views,
+            timeout_secs,
+            fail_on_breaking,
+            fail_on_any,
+            fail_on_new_anomalies,
+            html: html_out,
+            md: md_out,
+        } => {
+            let i_opts = IntrospectOptions {
+                include_schemas: split_csv(schema),
+                exclude_schemas: split_csv(exclude_schema),
+                include_views: views,
+                exact_counts: false,
+            };
+            let base_map = load_or_introspect(&baseline, &i_opts, timeout_secs)?;
+            let cand_map = load_or_introspect(&candidate, &i_opts, timeout_secs)?;
+
+            let d_opts = DiffOptions {
+                fail_on_breaking,
+                fail_on_any,
+                fail_on_new_anomalies,
+            };
+            let report = diff_maps(&base_map, &cand_map, &d_opts);
+
+            if let Some(p) = html_out {
+                let content = render_diff_html(&report);
+                std::fs::write(&p, content)
+                    .map_err(|e| MapkeelError::io(e, &p.display().to_string()))?;
+                eprintln!("Wrote HTML schema diff report to {}", p.display());
+            }
+            if let Some(p) = md_out {
+                let content = render_diff_markdown(&report);
+                std::fs::write(&p, content)
+                    .map_err(|e| MapkeelError::io(e, &p.display().to_string()))?;
+                eprintln!("Wrote Markdown schema diff to {}", p.display());
+            }
+
+            print_diff(&report, fmt);
+            Ok(if report.ok {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            })
         }
 
         Commands::Edges {
@@ -335,6 +437,33 @@ fn run(cmd: Commands, fmt: ResolvedFormat) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
     }
+}
+
+fn load_or_introspect(
+    spec: &str,
+    i_opts: &IntrospectOptions,
+    timeout_secs: u64,
+) -> Result<DatabaseMap> {
+    if spec.ends_with(".json") && std::path::Path::new(spec).is_file() {
+        let raw = std::fs::read_to_string(spec).map_err(|e| MapkeelError::io(e, spec))?;
+        return serde_json::from_str(&raw).map_err(|e| {
+            MapkeelError::config(
+                format!("Invalid mapkeel JSON snapshot `{spec}`: {e}"),
+                "Generate a valid snapshot via `mapkeel map <db> --snapshot baseline.json`.",
+            )
+        });
+    }
+    let mut conn = DbConn::open(spec, timeout_secs)?;
+    let (tables, fks) = conn.introspect(i_opts)?;
+    let anomalies = detect_anomalies(&tables, &fks, &[]);
+    Ok(build_database_map(
+        conn.db_name().to_string(),
+        conn.engine().to_string(),
+        tables,
+        fks,
+        Vec::new(),
+        anomalies,
+    ))
 }
 
 fn build_database_map(

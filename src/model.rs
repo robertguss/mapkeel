@@ -1,6 +1,6 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AnomalySeverity {
     High,
@@ -8,7 +8,7 @@ pub enum AnomalySeverity {
     Info,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ColumnInfo {
     pub name: String,
     pub data_type: String,
@@ -20,7 +20,7 @@ pub struct ColumnInfo {
     pub comment: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IndexInfo {
     pub name: String,
     pub columns: Vec<String>,
@@ -28,7 +28,7 @@ pub struct IndexInfo {
     pub primary: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TableInfo {
     pub schema: String,
     pub name: String,
@@ -41,7 +41,7 @@ pub struct TableInfo {
     pub indexes: Vec<IndexInfo>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ForeignKeyEdge {
     pub constraint_name: String,
     pub from_schema: String,
@@ -63,7 +63,7 @@ impl ForeignKeyEdge {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InferredEdge {
     pub from_schema: String,
     pub from_table: String,
@@ -89,7 +89,7 @@ impl InferredEdge {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SchemaAnomaly {
     pub code: String,
     pub severity: AnomalySeverity,
@@ -99,7 +99,7 @@ pub struct SchemaAnomaly {
     pub fix_hint: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SchemaSummary {
     pub name: String,
     pub table_count: usize,
@@ -107,7 +107,7 @@ pub struct SchemaSummary {
     pub total_rows: i64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DatabaseMap {
     pub database: String,
     pub engine: String, // "postgres" | "sqlite"

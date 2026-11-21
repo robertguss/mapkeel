@@ -1,3 +1,4 @@
+use crate::diff::SchemaDiffReport;
 use crate::error::{MapkeelError, Result};
 use crate::model::{AnomalySeverity, DatabaseMap, TableInfo};
 use indexmap::IndexMap;
@@ -311,6 +312,166 @@ pub fn render_html(map: &DatabaseMap) -> String {
     format!(
         "<!DOCTYPE html><html lang=\"en\" data-theme=\"dark\"><head><meta charset=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/><title>mapkeel — {}</title><style>{CATALOG_CSS}</style></head><body><div class=\"wrap\">{body}<div class=\"footer\">Generated offline by <strong>mapkeel</strong> · Keel Data Stack (Zero-Java · Zero-Graphviz)</div></div>{CATALOG_JS}</body></html>",
         esc(&map.database)
+    )
+}
+
+/// Render a PR-ready Markdown summary of a schema diff.
+pub fn render_diff_markdown(r: &SchemaDiffReport) -> String {
+    let mut out = format!(
+        "# Schema Diff: `{}` → `{}` (`{}`)\n\n",
+        r.baseline_db, r.candidate_db, r.verdict
+    );
+    out.push_str(&format!(
+        "- **Total Changes:** {} (**Breaking:** {})\n",
+        r.total_changes, r.breaking_count
+    ));
+    out.push_str(&format!(
+        "- **Tables:** +{} / -{} | **Columns:** +{} / -{} / ~{} | **Indexes:** +{} / -{} | **FKs:** +{} / -{}\n",
+        r.added_tables.len(),
+        r.removed_tables.len(),
+        r.added_columns.len(),
+        r.removed_columns.len(),
+        r.modified_columns.len(),
+        r.added_indexes.len(),
+        r.removed_indexes.len(),
+        r.added_fks.len(),
+        r.removed_fks.len()
+    ));
+    out.push_str(&format!(
+        "- **Anomalies:** +{} new / {} resolved\n\n",
+        r.new_anomalies.len(),
+        r.resolved_anomalies.len()
+    ));
+
+    if !r.changes.is_empty() {
+        out.push_str("## Schema Changes\n\n");
+        out.push_str("| Breaking | Code | Table | Details | Fix Hint |\n");
+        out.push_str("|---|---|---|---|---|\n");
+        for c in &r.changes {
+            out.push_str(&format!(
+                "| {} | `{}` | `{}` | {} | {} |\n",
+                if c.breaking { "YES" } else { "no" },
+                c.code,
+                c.table,
+                c.message.replace('|', "\\|"),
+                c.fix_hint.replace('|', "\\|")
+            ));
+        }
+        out.push('\n');
+    }
+
+    if !r.new_anomalies.is_empty() {
+        out.push_str("## Newly Introduced Anomalies\n\n");
+        for a in &r.new_anomalies {
+            out.push_str(&format!(
+                "- `[{:?}:{}]` {} — *Fix:* {}\n",
+                a.severity, a.code, a.message, a.fix_hint
+            ));
+        }
+        out.push('\n');
+    }
+
+    out
+}
+
+/// Render a self-contained offline HTML Schema Drift Dashboard.
+pub fn render_diff_html(r: &SchemaDiffReport) -> String {
+    let v_cls = match r.verdict.as_str() {
+        "FAIL" | "BREAKING" => "b-high",
+        "COMPATIBLE" => "b-med",
+        _ => "b-pass",
+    };
+    let mut body = format!(
+        "<header><div><h1>⚓ mapkeel Diff — {} → {}</h1><div class=\"meta\">Verdict: <span class=\"badge {v_cls}\">{}</span> · {} total change(s), {} breaking</div></div><button class=\"btn\" onclick=\"toggleTheme()\">Toggle Light/Dark</button></header>",
+        esc(&r.baseline_db),
+        esc(&r.candidate_db),
+        esc(&r.verdict),
+        r.total_changes,
+        r.breaking_count
+    );
+
+    body.push_str("<div class=\"kpis\">");
+    body.push_str(&kpi("Verdict", &r.verdict));
+    body.push_str(&kpi("Breaking Changes", &r.breaking_count.to_string()));
+    body.push_str(&kpi(
+        "Tables (+ / -)",
+        &format!("+{} / -{}", r.added_tables.len(), r.removed_tables.len()),
+    ));
+    body.push_str(&kpi(
+        "Columns (+ / - / ~)",
+        &format!(
+            "+{} / -{} / ~{}",
+            r.added_columns.len(),
+            r.removed_columns.len(),
+            r.modified_columns.len()
+        ),
+    ));
+    body.push_str(&kpi(
+        "New Anomalies",
+        &format!("+{}", r.new_anomalies.len()),
+    ));
+    body.push_str("</div>");
+
+    if !r.failures.is_empty() {
+        body.push_str("<h2>CI Gate Failures</h2><div class=\"card\">");
+        for f in &r.failures {
+            body.push_str(&format!(
+                "<div class=\"alert-row\"><span class=\"badge b-high\">FAIL</span><div><strong>{}</strong></div></div>",
+                esc(f)
+            ));
+        }
+        body.push_str("</div>");
+    }
+
+    body.push_str("<h2>Schema Changes</h2><div class=\"card\">");
+    if r.changes.is_empty() {
+        body.push_str("<span class=\"badge b-pass\">IDENTICAL</span> Zero schema drift detected.");
+    } else {
+        for c in &r.changes {
+            let cls = if c.breaking {
+                "b-high"
+            } else if c.severity == "medium" {
+                "b-med"
+            } else {
+                "b-info"
+            };
+            let brk = if c.breaking {
+                " <span class=\"badge b-high\">BREAKING</span>"
+            } else {
+                ""
+            };
+            body.push_str(&format!(
+                "<div class=\"alert-row\"><span class=\"badge {cls}\">{}</span><div><strong>{}</strong>{brk}<div class=\"hint\">Fix: {}</div></div></div>",
+                esc(&c.code),
+                esc(&c.message),
+                esc(&c.fix_hint)
+            ));
+        }
+    }
+    body.push_str("</div>");
+
+    if !r.new_anomalies.is_empty() {
+        body.push_str("<h2>Newly Introduced Anomalies</h2><div class=\"card\">");
+        for a in &r.new_anomalies {
+            let cls = match a.severity {
+                AnomalySeverity::High => "b-high",
+                AnomalySeverity::Medium => "b-med",
+                AnomalySeverity::Info => "b-info",
+            };
+            body.push_str(&format!(
+                "<div class=\"alert-row\"><span class=\"badge {cls}\">{}</span><div><strong>{}</strong><div class=\"hint\">Fix: {}</div></div></div>",
+                esc(&a.code),
+                esc(&a.message),
+                esc(&a.fix_hint)
+            ));
+        }
+        body.push_str("</div>");
+    }
+
+    format!(
+        "<!DOCTYPE html><html lang=\"en\" data-theme=\"dark\"><head><meta charset=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/><title>mapkeel Diff — {} → {}</title><style>{CATALOG_CSS}</style></head><body><div class=\"wrap\">{body}<div class=\"footer\">Generated offline by <strong>mapkeel</strong> · Keel Data Stack</div></div>{CATALOG_JS}</body></html>",
+        esc(&r.baseline_db),
+        esc(&r.candidate_db)
     )
 }
 

@@ -20,6 +20,7 @@ Part of the **Keel Data Stack** (`datakeel` · `sqlkeel` · `loadkeel` · `fetch
   - `--md schema.md` — GitHub-flavored Markdown data dictionary with embedded Mermaid diagram.
   - `--format agent` — Compact ~50-line **whole-database map** so AI agents immediately know every table, row count, PK, declared FK, and verified cross-schema join path.
 - **SchemaSpy-Grade Anomalies:** Flags missing primary keys (`A001`), unindexed foreign keys (`A002`), empty tables (`A003`), wide tables (`A004`), single-column tables (`A005`), FK type mismatches (`A006`), isolated tables (`A007`), and duplicate indexes (`A008`).
+- **Schema Snapshot Drift (`mapkeel diff`):** Save a JSON snapshot (`mapkeel map <db> --snapshot baseline.json`) and diff snapshot-vs-snapshot, snapshot-vs-live-DB, or live-DB-vs-live-DB to catch breaking drops, type/nullability changes (distinguishing safe widening like `int4 → int8`), PK/index/FK changes, and newly introduced anomalies — with `--fail-on-breaking`, `--html`, and PR-ready `--md` output.
 - **One-Command Contract Bootstrapping (`mapkeel init-contracts`):** Export ODCS v3.2.0 YAML or `datakeel.toml` contracts for an entire schema in milliseconds.
 
 ---
@@ -43,10 +44,14 @@ mapkeel map "$DATABASE_URL" --format agent
 # 3. Discover cross-schema join edges only
 mapkeel edges "$DATABASE_URL" --cross-schema-only --min-coverage 60
 
-# 4. Bootstrap ODCS v3.2.0 contracts for a schema
+# 4. Snapshot & diff schema drift (snapshot vs live DB, or staging vs prod)
+mapkeel map "$DATABASE_URL" --snapshot docs/schema.snapshot.json
+mapkeel diff docs/schema.snapshot.json "$STAGING_URL" --fail-on-breaking --html diff.html --md diff.md
+
+# 5. Bootstrap ODCS v3.2.0 contracts for a schema
 mapkeel init-contracts "$DATABASE_URL" --schema populi --out contracts/ --contract-format odcs
 
-# 5. Install the bundled Agent Skill
+# 6. Install the bundled Agent Skill
 mapkeel skill --install .agents/skills
 ```
 

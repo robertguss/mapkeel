@@ -1,3 +1,4 @@
+use crate::diff::SchemaDiffReport;
 use crate::error::MapkeelError;
 use crate::model::{AnomalySeverity, DatabaseMap, InferredEdge};
 use clap::ValueEnum;
@@ -291,6 +292,109 @@ pub fn print_edges(edges: &[InferredEdge], fmt: ResolvedFormat) {
                     e.confidence
                 );
                 println!("     {}", e.sql_join_hint.dimmed());
+            }
+        }
+    }
+}
+
+pub fn print_diff(r: &SchemaDiffReport, fmt: ResolvedFormat) {
+    match fmt {
+        ResolvedFormat::Json => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(r).unwrap_or_else(|_| "{}".to_string())
+            );
+        }
+        ResolvedFormat::Agent => {
+            println!(
+                "verdict: {} | ok: {} | baseline: {} -> candidate: {} | changes: {} | breaking: {} | new_anomalies: {}",
+                r.verdict,
+                r.ok,
+                r.baseline_db,
+                r.candidate_db,
+                r.total_changes,
+                r.breaking_count,
+                r.new_anomalies.len()
+            );
+            println!(
+                "summary: tables(+{}/-{}) cols(+{}/-{}/~{}) idx(+{}/-{}) fks(+{}/-{})",
+                r.added_tables.len(),
+                r.removed_tables.len(),
+                r.added_columns.len(),
+                r.removed_columns.len(),
+                r.modified_columns.len(),
+                r.added_indexes.len(),
+                r.removed_indexes.len(),
+                r.added_fks.len(),
+                r.removed_fks.len()
+            );
+            if !r.changes.is_empty() {
+                println!("changes:");
+                for c in r.changes.iter().take(20) {
+                    let brk = if c.breaking { "BREAKING " } else { "" };
+                    println!("  - [{brk}{}] {} | fix: {}", c.code, c.message, c.fix_hint);
+                }
+            }
+            if !r.new_anomalies.is_empty() {
+                println!("new_anomalies:");
+                for a in &r.new_anomalies {
+                    println!("  - [{:?}:{}] {}", a.severity, a.code, a.message);
+                }
+            }
+            for f in &r.failures {
+                println!("failure: {f}");
+            }
+        }
+        ResolvedFormat::Human => {
+            let badge = match r.verdict.as_str() {
+                "FAIL" | "BREAKING" => r.verdict.red().bold().to_string(),
+                "COMPATIBLE" => r.verdict.yellow().bold().to_string(),
+                _ => r.verdict.green().bold().to_string(),
+            };
+            println!(
+                "{} {} → {}  [{}]",
+                "⚓ mapkeel diff".cyan().bold(),
+                r.baseline_db.bold(),
+                r.candidate_db.bold(),
+                badge
+            );
+            println!(
+                "   Tables: +{} / -{}  |  Columns: +{} / -{} / ~{}  |  Indexes: +{} / -{}  |  FKs: +{} / -{}  |  Breaking: {}",
+                r.added_tables.len(),
+                r.removed_tables.len(),
+                r.added_columns.len(),
+                r.removed_columns.len(),
+                r.modified_columns.len(),
+                r.added_indexes.len(),
+                r.removed_indexes.len(),
+                r.added_fks.len(),
+                r.removed_fks.len(),
+                r.breaking_count
+            );
+            if !r.changes.is_empty() {
+                println!("\n{}", "Schema Changes:".bold());
+                for c in &r.changes {
+                    let tag = if c.breaking {
+                        format!("[BREAKING:{}]", c.code).red().bold().to_string()
+                    } else if c.severity == "medium" {
+                        format!("[WARN:{}]", c.code).yellow().bold().to_string()
+                    } else {
+                        format!("[INFO:{}]", c.code).cyan().to_string()
+                    };
+                    println!("  {tag} {}", c.message);
+                }
+            }
+            if !r.new_anomalies.is_empty() {
+                println!("\n{}", "Newly Introduced Anomalies:".yellow().bold());
+                for a in &r.new_anomalies {
+                    println!("  ⚠ [{}] {}", a.code, a.message);
+                }
+            }
+            if !r.failures.is_empty() {
+                println!("\n{}", "CI Gate Failures:".red().bold());
+                for f in &r.failures {
+                    println!("  ✖ {f}");
+                }
             }
         }
     }

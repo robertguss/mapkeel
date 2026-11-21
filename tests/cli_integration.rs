@@ -187,6 +187,111 @@ fn init_contracts_bootstraps_odcs_and_toml() {
 }
 
 #[test]
+fn diff_detects_breaking_schema_drift_from_snapshot_vs_live_sqlite() {
+    let dir = TempDir::new().unwrap();
+    let db_v1 = dir.path().join("v1.db");
+    let db_v2 = dir.path().join("v2.db");
+    let snap = dir.path().join("v1.snapshot.json");
+    let html_diff = dir.path().join("diff.html");
+    let md_diff = dir.path().join("diff.md");
+
+    let c1 = Connection::open(&db_v1).unwrap();
+    c1.execute_batch(
+        "
+        CREATE TABLE students (id INTEGER PRIMARY KEY, email TEXT, legacy_col TEXT);
+        CREATE TABLE legacy_audit (id INTEGER PRIMARY KEY);
+        ",
+    )
+    .unwrap();
+    drop(c1);
+
+    // Save v1 JSON snapshot
+    mapkeel()
+        .args([
+            "map",
+            &format!("sqlite://{}", db_v1.display()),
+            "--no-discover-fks",
+            "--snapshot",
+            snap.to_str().unwrap(),
+            "--format",
+            "agent",
+        ])
+        .assert()
+        .success();
+
+    // v2 drops legacy_audit (breaking!), drops legacy_col (breaking!), tightens email to NOT NULL (breaking!),
+    // adds a new table missing a PK (new anomaly!), and adds a nullable bio column (compatible).
+    let c2 = Connection::open(&db_v2).unwrap();
+    c2.execute_batch(
+        "
+        CREATE TABLE students (id INTEGER PRIMARY KEY, email TEXT NOT NULL, bio TEXT);
+        CREATE TABLE raw_events (payload TEXT);
+        ",
+    )
+    .unwrap();
+    drop(c2);
+
+    // Diff v1 snapshot vs live v2 DB with --fail-on-breaking -> exit 1!
+    let out = mapkeel()
+        .args([
+            "diff",
+            snap.to_str().unwrap(),
+            &format!("sqlite://{}", db_v2.display()),
+            "--fail-on-breaking",
+            "--fail-on-new-anomalies",
+            "--html",
+            html_diff.to_str().unwrap(),
+            "--md",
+            md_diff.to_str().unwrap(),
+            "--format",
+            "json",
+        ])
+        .assert()
+        .code(1)
+        .get_output()
+        .stdout
+        .clone();
+
+    let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(v["verdict"], "FAIL");
+    assert_eq!(v["removed_tables"][0], "main.legacy_audit");
+    assert_eq!(v["added_tables"][0], "main.raw_events");
+    assert_eq!(v["removed_columns"][0], "main.students.legacy_col");
+    assert!(v["breaking_count"].as_u64().unwrap() >= 3);
+    assert!(
+        v["new_anomalies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["code"] == "A001_MISSING_PRIMARY_KEY")
+    );
+    assert!(
+        std::fs::read_to_string(&html_diff)
+            .unwrap()
+            .contains("mapkeel Diff")
+    );
+    assert!(
+        std::fs::read_to_string(&md_diff)
+            .unwrap()
+            .contains("D002_TABLE_REMOVED")
+    );
+
+    // Diff v1 snapshot vs v1 DB -> IDENTICAL (exit 0!)
+    mapkeel()
+        .args([
+            "diff",
+            snap.to_str().unwrap(),
+            &format!("sqlite://{}", db_v1.display()),
+            "--fail-on-any",
+            "--format",
+            "agent",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("verdict: IDENTICAL"));
+}
+
+#[test]
 fn skill_prints_and_installs() {
     let dir = TempDir::new().unwrap();
     mapkeel()

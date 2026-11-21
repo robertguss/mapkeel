@@ -36,7 +36,8 @@ description: Zero-Java, zero-Graphviz Rust SchemaSpy replacement for database ca
 ## Command Matrix
 | Command | Purpose | Key Flags |
 |---|---|---|
-| `mapkeel map <db>` | Full catalog, anomalies, implicit FK discovery, HTML/SVG ER, Mermaid, Markdown | `--schema`, `--exclude-schema`, `--views`, `--no-discover-fks`, `--min-coverage`, `--html`, `--md`, `--mermaid`, `--fail-on-high` |
+| `mapkeel map <db>` | Full catalog, anomalies, implicit FK discovery, HTML/SVG ER, Mermaid, Markdown, JSON snapshot | `--schema`, `--exclude-schema`, `--views`, `--no-discover-fks`, `--min-coverage`, `--html`, `--md`, `--mermaid`, `--snapshot <out.json>`, `--fail-on-high` |
+| `mapkeel diff <base> <cand>` | Compare two JSON snapshots or live DBs for breaking schema drift & new anomalies | `--schema`, `--views`, `--fail-on-breaking`, `--fail-on-any`, `--fail-on-new-anomalies`, `--html`, `--md` |
 | `mapkeel edges <db>` | Focused implicit / cross-schema join edge discovery | `--schema`, `--cross-schema-only`, `--min-coverage`, `--sample-limit` |
 | `mapkeel init-contracts <db>` | Generate `datakeel.toml` or ODCS v3.2.0 YAML contracts per table | `--out <dir>`, `--contract-format toml\|odcs`, `--schema` |
 | `mapkeel skill` | Print or install this `SKILL.md` | `--install <dir>` |

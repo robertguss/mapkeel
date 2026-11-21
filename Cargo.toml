@@ -1,6 +1,6 @@
 [package]
 name = "mapkeel"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Blazing-fast, zero-Java/zero-Graphviz Rust SchemaSpy replacement: database cataloger, inline SVG/Mermaid ER diagrams, implicit cross-schema FK discovery, and agent schema maps."
