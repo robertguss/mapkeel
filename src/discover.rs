@@ -206,6 +206,17 @@ pub fn discover_implicit_edges(
             if best_overlap < min_ov || best_pct < opts.min_coverage {
                 continue;
             }
+            // Guard against coincidental low-cardinality lookup collisions on weak cross-schema
+            // wildcard matches (e.g. a 6-row campus_id colliding with an unrelated sequential ID).
+            if affinity == 1 && best_overlap < 10 {
+                continue;
+            }
+            if affinity == 1
+                && best_overlap < 25
+                && is_small_int_domain(&src_sample.distinct_values)
+            {
+                continue;
+            }
 
             seen_pair.insert(pair_key);
 
@@ -337,6 +348,7 @@ fn name_affinity(
     let person_family = [
         "person_id",
         "student_id",
+        "student_person_id",
         "sis_user_id",
         "user_id",
         "external_id",
@@ -503,4 +515,14 @@ fn pct(part: usize, total: usize) -> f64 {
 
 fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
+}
+
+fn is_small_int_domain(values: &HashSet<String>) -> bool {
+    !values.is_empty()
+        && values.iter().all(|v| {
+            v.trim()
+                .parse::<i64>()
+                .map(|n| (0..=1000).contains(&n))
+                .unwrap_or(false)
+        })
 }
