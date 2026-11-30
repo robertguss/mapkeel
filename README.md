@@ -1,3 +1,8 @@
+> **Archived — Consolidated into `robertguss/keel-stack`**
+>
+> `mapkeel` now lives in the unified [`keel-stack`](https://github.com/robertguss/keel-stack/tree/main/crates/mapkeel) monorepo as **`keel map`**.
+> Install the single `keel` binary from [keel.robertguss.com](https://keel.robertguss.com/) — and run `keel shims install` if you want to keep invoking `mapkeel` directly via multi-call symlink.
+
 # ⚓ mapkeel
 
 [![CI](https://github.com/robertguss/mapkeel/actions/workflows/ci.yml/badge.svg)](https://github.com/robertguss/mapkeel/actions/workflows/ci.yml)
